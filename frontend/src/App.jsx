@@ -5,6 +5,7 @@ import ChatPanel from './components/ChatPanel';
 import DocumentUpload from './components/DocumentUpload';
 import AIConfigModal from './components/AIConfigModal';
 import LoginModal from './components/LoginModal';
+import DeleteConfirmModal from './components/DeleteConfirmModal';
 import { useAuth } from './context/useAuth';
 import {
   fetchDocuments,
@@ -36,6 +37,8 @@ function App() {
   const [mobileTab, setMobileTab] = useState('doc'); // 'doc' | 'chat'
   const [citationTarget, setCitationTarget] = useState(null); // { page, snippet, ts }
   const [workspaceError, setWorkspaceError] = useState('');
+  const [pendingDelete, setPendingDelete] = useState(null); // { type: 'document' | 'chat', id, title }
+  const [deletingItem, setDeletingItem] = useState(false);
   const activeSessionIdRef = useRef(null);
 
   // Initial Data Fetching upon User Authentication
@@ -272,6 +275,39 @@ function App() {
     }
   };
 
+  const requestDeleteDocument = (docId) => {
+    const targetDoc = documents.find((d) => d.id === docId);
+    setPendingDelete({
+      type: 'document',
+      id: docId,
+      title: targetDoc?.title || 'Document'
+    });
+  };
+
+  const requestDeleteSession = (sessionId) => {
+    const targetSession = chatSessions.find((s) => s.id === sessionId);
+    setPendingDelete({
+      type: 'chat',
+      id: sessionId,
+      title: targetSession?.title || 'Chat Session'
+    });
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!pendingDelete || deletingItem) return;
+    setDeletingItem(true);
+    try {
+      if (pendingDelete.type === 'document') {
+        await handleDeleteDocument(pendingDelete.id);
+      } else {
+        await handleDeleteSession(pendingDelete.id);
+      }
+      setPendingDelete(null);
+    } finally {
+      setDeletingItem(false);
+    }
+  };
+
   const handleReanalyzeDocument = async (docId, focus) => {
     try {
       const updatedDoc = await reanalyzeDocument(docId, focus);
@@ -399,9 +435,9 @@ function App() {
           setMobileTab('chat');
           setIsMobileMenuOpen(false);
         }}
-        onDeleteDocument={handleDeleteDocument}
+        onDeleteDocument={requestDeleteDocument}
         onReindexDocument={handleReindexDocument}
-        onDeleteSession={handleDeleteSession}
+        onDeleteSession={requestDeleteSession}
         onNewChatClick={() => handleNewChatSession(activeDocument)}
         aiConfig={aiConfig}
         onOpenConfigModal={() => {
@@ -527,6 +563,16 @@ function App() {
         onClose={() => setShowConfigModal(false)}
         currentConfig={aiConfig}
         onConfigUpdated={loadAIConfig}
+      />
+
+      {/* Delete Confirmation Modal (Documents & Chat Sessions) */}
+      <DeleteConfirmModal
+        isOpen={Boolean(pendingDelete)}
+        onClose={() => !deletingItem && setPendingDelete(null)}
+        onConfirm={handleConfirmDelete}
+        itemType={pendingDelete?.type}
+        itemTitle={pendingDelete?.title}
+        deleting={deletingItem}
       />
     </div>
   );
