@@ -7,11 +7,19 @@ import {
 } from '../services/api';
 import { AuthContext } from './authContextObject';
 
+const safeParseUser = () => {
+  const savedUser = localStorage.getItem('docmind_user');
+  if (!savedUser) return null;
+  try {
+    return JSON.parse(savedUser);
+  } catch {
+    localStorage.removeItem('docmind_user');
+    return null;
+  }
+};
+
 export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(() => {
-    const savedUser = localStorage.getItem('docmind_user');
-    return savedUser ? JSON.parse(savedUser) : null;
-  });
+  const [user, setUser] = useState(safeParseUser);
   const [accessToken, setAccessToken] = useState(() => localStorage.getItem('docmind_access_token') || null);
   const [loading, setLoading] = useState(true);
 

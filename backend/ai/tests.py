@@ -275,4 +275,94 @@ class HybridRetrieverTests(TestCase):
         self.assertGreater(results[0]["lexical_score"], 0.0)
 
 
+class AuthAndSecurityTests(TestCase):
+    """
+    Security & Auth regression suite covering Google SSO signature enforcement,
+    password policy validation, SSO/Email account boundaries, and AIConfig RBAC.
+    """
+
+    def test_google_login_rejects_unverified_forged_jwt(self):
+        import jwt
+        from rest_framework.test import APIClient
+
+        client = APIClient()
+        forged_token = jwt.encode(
+            {"email": "shanualr20@gmail.com", "email_verified": True},
+            "attacker-secret",
+            algorithm="HS256",
+        )
+        response = client.post("/api/auth/google/", {"token": forged_token}, format="json")
+        self.assertEqual(response.status_code, 401)
+        self.assertNotIn("access", response.json())
+
+    def test_google_login_rejects_unverified_email_flag(self):
+        from unittest.mock import patch
+        from rest_framework.test import APIClient
+
+        client = APIClient()
+        with patch("docmind_backend.auth_views.id_token.verify_oauth2_token") as mock_verify:
+            mock_verify.return_value = {"email": "victim@example.com", "email_verified": False}
+            response = client.post("/api/auth/google/", {"token": "mock-token"}, format="json")
+            self.assertEqual(response.status_code, 401)
+
+    def test_email_register_enforces_strong_password_and_valid_email(self):
+        from rest_framework.test import APIClient
+
+        client = APIClient()
+
+        # Invalid email
+        bad_email = client.post(
+            "/api/auth/register/",
+            {"email": "not-an-email", "password": "StrongPassword!99"},
+            format="json",
+        )
+        self.assertEqual(bad_email.status_code, 400)
+
+        # Common/weak password rejected by Django validators
+        weak_pwd = client.post(
+            "/api/auth/register/",
+            {"email": "valid@example.com", "password": "password"},
+            format="json",
+        )
+        self.assertEqual(weak_pwd.status_code, 400)
+
+        # Valid strong registration succeeds
+        good = client.post(
+            "/api/auth/register/",
+            {"email": "valid@example.com", "password": "Zx9!DocMind#2026"},
+            format="json",
+        )
+        self.assertEqual(good.status_code, 201)
+        self.assertIn("access", good.json())
+        self.assertIn("refresh", good.json())
+
+    def test_email_login_guides_google_only_user(self):
+        from django.contrib.auth.models import User
+        from rest_framework.test import APIClient
+
+        u = User.objects.create(username="sso@example.com", email="sso@example.com")
+        u.set_unusable_password()
+        u.save()
+
+        client = APIClient()
+        resp = client.post(
+            "/api/auth/login/",
+            {"email": "sso@example.com", "password": "AnyPassword123!"},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 401)
+        self.assertIn("Google Sign-In", resp.json()["error"])
+
+    def test_ai_config_requires_staff_role(self):
+        from django.contrib.auth.models import User
+        from rest_framework.test import APIClient
+
+        normal_user = User.objects.create_user(username="norm@example.com", password="Zx9!Password123")
+        client = APIClient()
+        client.force_authenticate(user=normal_user)
+
+        resp = client.post("/api/ai/config/", {"api_key": "fake-key"}, format="json")
+        self.assertEqual(resp.status_code, 403)
+
+
 

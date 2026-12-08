@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Send, Bot, User, Loader2, Sparkles, Copy, BookOpen, ExternalLink } from 'lucide-react';
+import { Send, Bot, User, Loader2, Sparkles, Copy, Check, BookOpen, ExternalLink } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
@@ -13,7 +13,28 @@ export default function ChatPanel({
   documentTitle = ''
 }) {
   const [input, setInput] = useState('');
+  const [copiedIdx, setCopiedIdx] = useState(null);
   const messagesEndRef = useRef(null);
+  const copyTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const handleCopyMessage = async (text, idx) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        setCopiedIdx(idx);
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setCopiedIdx(null), 1800);
+      }
+    } catch (err) {
+      console.error('Failed to copy message:', err);
+    }
+  };
 
   useEffect(() => {
     if (initialPrompt) {
@@ -273,11 +294,17 @@ export default function ChatPanel({
                       )}
 
                       <button
-                        onClick={() => navigator.clipboard.writeText(msg.content)}
-                        className="opacity-0 group-hover:opacity-100 absolute top-2 right-2 p-1 text-zinc-400 hover:text-indigo-400 bg-zinc-950/80 rounded-md border border-zinc-800 transition-opacity"
-                        title="Copy message"
+                        type="button"
+                        onClick={() => handleCopyMessage(msg.content, idx)}
+                        className="opacity-70 lg:opacity-0 lg:group-hover:opacity-100 absolute top-2 right-2 p-1 text-zinc-400 hover:text-indigo-400 bg-zinc-950/80 rounded-md border border-zinc-800 transition-opacity"
+                        title={copiedIdx === idx ? 'Copied!' : 'Copy message'}
+                        aria-label="Copy message"
                       >
-                        <Copy className="w-3 h-3" />
+                        {copiedIdx === idx ? (
+                          <Check className="w-3 h-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
                       </button>
                     </>
                   )}
@@ -310,18 +337,19 @@ export default function ChatPanel({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            disabled={sending || !activeSession}
+            disabled={sending}
             placeholder={
               !activeSession
-                ? 'Select or upload a document to chat...'
+                ? 'Ask across your documents or start a new chat...'
                 : 'Ask anything about your document...'
             }
             className="w-full bg-zinc-900/90 border border-zinc-800 rounded-xl py-3 pl-4 pr-11 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-indigo-500/80 transition-all disabled:opacity-50"
           />
           <button
             type="submit"
-            disabled={!input.trim() || sending || !activeSession}
+            disabled={!input.trim() || sending}
             className="absolute right-2.5 p-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg transition-all disabled:opacity-40 disabled:hover:bg-indigo-600 shadow-sm"
+            aria-label="Send message"
           >
             {sending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
           </button>

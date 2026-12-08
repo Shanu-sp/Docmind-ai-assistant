@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { X, Key, CheckCircle2, AlertCircle, Loader2, Sparkles } from 'lucide-react';
 import { updateAIConfig } from '../services/api';
 
@@ -7,6 +7,13 @@ export default function AIConfigModal({ isOpen, onClose, currentConfig, onConfig
   const [loading, setLoading] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const closeTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
 
   if (!isOpen) return null;
 
@@ -22,7 +29,7 @@ export default function AIConfigModal({ isOpen, onClose, currentConfig, onConfig
       const resp = await updateAIConfig(apiKey.trim());
       const modelLabel = resp?.model || 'Gemini AI';
       setSuccessMsg(`API Key successfully validated and configured for ${modelLabel}!`);
-      setTimeout(() => {
+      closeTimerRef.current = setTimeout(() => {
         setLoading(false);
         if (onConfigUpdated) onConfigUpdated();
         onClose();

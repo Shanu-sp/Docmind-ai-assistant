@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { UploadCloud, FileText, AlertCircle, Loader2, FileCode, FileSpreadsheet } from 'lucide-react';
 import { uploadDocument } from '../services/api';
 
@@ -8,9 +8,16 @@ export default function DocumentUpload({ onUploadSuccess }) {
   const [statusMessage, setStatusMessage] = useState('');
   const [error, setError] = useState(null);
   const fileInputRef = useRef(null);
+  const successTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (successTimerRef.current) clearTimeout(successTimerRef.current);
+    };
+  }, []);
 
   const handleFileChange = async (file) => {
-    if (!file) return;
+    if (!file || loading) return;
 
     // Extension Check
     const ext = file.name.split('.').pop().toLowerCase();
@@ -32,7 +39,7 @@ export default function DocumentUpload({ onUploadSuccess }) {
     try {
       const newDoc = await uploadDocument(file);
       setStatusMessage('Document uploaded and AI insights generated!');
-      setTimeout(() => {
+      successTimerRef.current = setTimeout(() => {
         setLoading(false);
         if (onUploadSuccess) onUploadSuccess(newDoc);
       }, 500);
@@ -46,7 +53,7 @@ export default function DocumentUpload({ onUploadSuccess }) {
   const handleDrop = (e) => {
     e.preventDefault();
     setIsDragging(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+    if (!loading && e.dataTransfer.files && e.dataTransfer.files[0]) {
       handleFileChange(e.dataTransfer.files[0]);
     }
   };
@@ -54,10 +61,10 @@ export default function DocumentUpload({ onUploadSuccess }) {
   return (
     <div className="w-full max-w-xl mx-auto p-6 bg-zinc-900/60 border border-zinc-800 rounded-2xl backdrop-blur-md shadow-xl">
       <div
-        onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+        onDragOver={(e) => { e.preventDefault(); if (!loading) setIsDragging(true); }}
         onDragLeave={() => setIsDragging(false)}
         onDrop={handleDrop}
-        onClick={() => fileInputRef.current?.click()}
+        onClick={() => !loading && fileInputRef.current?.click()}
         className={`relative flex flex-col items-center justify-center p-8 border-2 border-dashed rounded-xl cursor-pointer transition-all duration-200 ${
           isDragging
             ? 'border-indigo-500 bg-indigo-500/10 scale-[1.01]'

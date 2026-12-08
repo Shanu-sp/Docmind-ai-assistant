@@ -1,5 +1,7 @@
 import os
+import mimetypes
 import logging
+from django.http import FileResponse
 from rest_framework import viewsets, status, permissions
 from rest_framework.response import Response
 from rest_framework.decorators import action
@@ -29,10 +31,11 @@ class DocumentViewSet(viewsets.ModelViewSet):
         uploaded_file = serializer.validated_data['file']
         ext = os.path.splitext(uploaded_file.name)[1].lower().replace('.', '')
 
-        # 1. Create Document Instance bound to request.user
+        # 1. Create Document Instance bound to request.user (safely bounded title)
+        safe_title = (uploaded_file.name or "Untitled")[:255]
         document = Document.objects.create(
             user=request.user,
-            title=uploaded_file.name,
+            title=safe_title,
             file=uploaded_file,
             file_type=ext,
             file_size=uploaded_file.size
@@ -85,6 +88,37 @@ class DocumentViewSet(viewsets.ModelViewSet):
 
         response_serializer = self.get_serializer(document)
         return Response(response_serializer.data, status=status.HTTP_201_CREATED)
+
+    def perform_destroy(self, instance):
+        """Remove physical file from storage when deleting a Document."""
+        if instance.file:
+            try:
+                instance.file.delete(save=False)
+            except Exception as exc:
+                logger.warning(f"Failed to remove physical file for document {instance.id}: {exc}")
+        instance.delete()
+
+    @action(detail=True, methods=['get'], url_path='file')
+    def download_file(self, request, pk=None):
+        """Authenticated, tenant-isolated document file stream for previewing even when DEBUG=False."""
+        document = self.get_object()
+        if not document.file:
+            return Response({'error': 'No physical file attached to this document.'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            file_path = document.file.path
+        except Exception:
+            return Response({'error': 'Original file is unavailable on server.'}, status=status.HTTP_404_NOT_FOUND)
+
+        if not os.path.exists(file_path):
+            return Response({'error': 'Original file is unavailable on server.'}, status=status.HTTP_404_NOT_FOUND)
+
+        content_type, _ = mimetypes.guess_type(file_path)
+        if not content_type:
+            content_type = 'application/pdf' if document.file_type == 'pdf' else 'application/octet-stream'
+
+        response = FileResponse(open(file_path, 'rb'), content_type=content_type)
+        response['Content-Disposition'] = f'inline; filename="{os.path.basename(document.title)}"'
+        return response
 
     @action(detail=True, methods=['post'], url_path='reindex')
     def reindex(self, request, pk=None):

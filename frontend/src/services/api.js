@@ -10,6 +10,9 @@ export const apiClient = axios.create({
   },
 });
 
+// Single-flight JWT refresh promise to prevent concurrent refresh rotation collisions
+let refreshPromise = null;
+
 // Request Interceptor: Inject JWT Access Token
 apiClient.interceptors.request.use(
   (config) => {
@@ -22,20 +25,66 @@ apiClient.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
-// Response Interceptor: Handle 401 Unauthorized
+const clearSessionStorage = () => {
+  localStorage.removeItem('docmind_access_token');
+  localStorage.removeItem('docmind_refresh_token');
+  localStorage.removeItem('docmind_user');
+  window.dispatchEvent(new Event('docmind_unauthorized'));
+};
+
+// Response Interceptor: Transparent JWT Refresh & 401 Cleanup
 apiClient.interceptors.response.use(
   (response) => response,
   async (error) => {
-    if (error.response && error.response.status === 401) {
-      // Clear token and trigger logout broadcast event if unauthorized
-      const token = localStorage.getItem('docmind_access_token');
-      if (token) {
-        localStorage.removeItem('docmind_access_token');
-        localStorage.removeItem('docmind_refresh_token');
-        localStorage.removeItem('docmind_user');
-        window.dispatchEvent(new Event('docmind_unauthorized'));
+    const originalRequest = error.config;
+    const status = error.response?.status;
+    const reqUrl = originalRequest?.url || '';
+
+    const isAuthRoute =
+      reqUrl.includes('/auth/login/') ||
+      reqUrl.includes('/auth/register/') ||
+      reqUrl.includes('/auth/google/') ||
+      reqUrl.includes('/auth/token/refresh/');
+
+    if (status === 401 && !isAuthRoute && originalRequest && !originalRequest._retry) {
+      const refreshToken = localStorage.getItem('docmind_refresh_token');
+      if (refreshToken) {
+        originalRequest._retry = true;
+        try {
+          if (!refreshPromise) {
+            refreshPromise = axios
+              .post(`${API_BASE_URL}/auth/token/refresh/`, { refresh: refreshToken })
+              .then((res) => {
+                const { access, refresh } = res.data;
+                if (access) {
+                  localStorage.setItem('docmind_access_token', access);
+                }
+                if (refresh) {
+                  localStorage.setItem('docmind_refresh_token', refresh);
+                }
+                return access;
+              })
+              .finally(() => {
+                refreshPromise = null;
+              });
+          }
+
+          const newAccessToken = await refreshPromise;
+          if (newAccessToken) {
+            originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
+            return apiClient(originalRequest);
+          }
+        } catch (refreshErr) {
+          clearSessionStorage();
+          return Promise.reject(refreshErr);
+        }
+      }
+
+      if (localStorage.getItem('docmind_access_token')) {
+        clearSessionStorage();
       }
     }
+
     return Promise.reject(error);
   }
 );
@@ -96,6 +145,13 @@ export const reanalyzeDocument = async (id, focus = null) => {
 
 export const reindexDocument = async (id) => {
   const response = await apiClient.post(`/documents/${id}/reindex/`);
+  return response.data;
+};
+
+export const fetchDocumentFileBlob = async (id) => {
+  const response = await apiClient.get(`/documents/${id}/file/`, {
+    responseType: 'blob',
+  });
   return response.data;
 };
 

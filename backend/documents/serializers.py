@@ -35,4 +35,21 @@ class DocumentUploadSerializer(serializers.Serializer):
         max_size = 25 * 1024 * 1024
         if value.size > max_size:
             raise serializers.ValidationError("File size exceeds maximum allowed limit of 25MB.")
+
+        # Magic-byte content inspection to prevent spoofed binary uploads
+        try:
+            pos = value.tell() if hasattr(value, 'tell') else 0
+            header = value.read(2048)
+            if hasattr(value, 'seek'):
+                value.seek(pos)
+        except Exception:
+            header = b""
+
+        if ext == '.pdf' and b'%PDF-' not in header[:1024]:
+            raise serializers.ValidationError("Invalid PDF file signature. Please upload a valid PDF document.")
+        if ext == '.docx' and not header.startswith((b'PK\x03\x04', b'PK\x05\x06')):
+            raise serializers.ValidationError("Invalid DOCX file signature. Please upload a valid Word document.")
+        if ext == '.txt' and b'\x00' in header and not header.startswith((b'\xff\xfe', b'\xfe\xff')):
+            raise serializers.ValidationError("Binary content is not allowed inside a .txt document.")
+
         return value

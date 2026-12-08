@@ -16,6 +16,7 @@ export default function Sidebar({
   onDeleteDocument,
   onReindexDocument,
   onDeleteSession,
+  onNewChatClick,
   aiConfig = null,
   onOpenConfigModal
 }) {
@@ -147,8 +148,9 @@ export default function Sidebar({
                             e.stopPropagation();
                             onDeleteDocument(doc.id);
                           }}
-                          className="opacity-0 group-hover:opacity-100 p-1 hover:text-rose-400 text-zinc-400 transition-opacity rounded-md hover:bg-zinc-700/50"
+                          className="opacity-75 lg:opacity-0 lg:group-hover:opacity-100 p-1 hover:text-rose-400 text-zinc-400 transition-opacity rounded-md hover:bg-zinc-700/50"
                           title="Delete Document"
+                          aria-label={`Delete ${doc.title}`}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -163,8 +165,19 @@ export default function Sidebar({
 
         {/* Chat Sessions Section */}
         <div>
-          <div className="text-[11px] font-semibold text-zinc-400 px-2 pb-2 uppercase tracking-wider">
+          <div className="text-[11px] font-semibold text-zinc-400 px-2 pb-2 uppercase tracking-wider flex items-center justify-between">
             <span>Chat Sessions ({chatSessions.length})</span>
+            {onNewChatClick && (
+              <button
+                type="button"
+                onClick={onNewChatClick}
+                className="inline-flex items-center gap-1 text-[10px] font-semibold text-indigo-400 hover:text-indigo-300 bg-indigo-500/10 hover:bg-indigo-500/20 px-2 py-0.5 rounded-md border border-indigo-500/20 transition-colors normal-case"
+                title={activeDocument ? `Start a new chat on ${activeDocument.title}` : 'Start a new General AI Chat'}
+              >
+                <Plus className="w-3 h-3" />
+                <span>New Chat</span>
+              </button>
+            )}
           </div>
 
           {chatSessions.length === 0 ? (
@@ -194,8 +207,9 @@ export default function Sidebar({
                           e.stopPropagation();
                           onDeleteSession(session.id);
                         }}
-                        className="opacity-0 group-hover:opacity-100 p-1 hover:text-rose-400 text-zinc-400 transition-opacity rounded-md hover:bg-zinc-700/50"
+                        className="opacity-75 lg:opacity-0 lg:group-hover:opacity-100 p-1 hover:text-rose-400 text-zinc-400 transition-opacity rounded-md hover:bg-zinc-700/50"
                         title="Delete Chat Session"
+                        aria-label={`Delete ${session.title}`}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>

@@ -1,16 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { FileText, Sparkles, HelpCircle, Eye, AlignLeft, HardDrive, RotateCw, Loader2, Send, AlertCircle } from 'lucide-react';
-
-const getMediaUrl = (filePath) => {
-  if (!filePath) return '';
-  if (filePath.startsWith('http://') || filePath.startsWith('https://')) {
-    return filePath;
-  }
-  const baseApi = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api';
-  const baseUrl = baseApi.replace(/\/api\/?$/, '');
-  const cleanPath = filePath.startsWith('/') ? filePath : `/${filePath}`;
-  return `${baseUrl}${cleanPath}`;
-};
+import { fetchDocumentFileBlob } from '../services/api';
 
 export default function DocumentViewer({
   document: doc,
@@ -25,49 +15,72 @@ export default function DocumentViewer({
   const [reanalyzing, setReanalyzing] = useState(false);
   const [reanalyzeError, setReanalyzeError] = useState('');
   const [pdfUnavailable, setPdfUnavailable] = useState(false);
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [pdfBlobUrl, setPdfBlobUrl] = useState('');
   const highlightRef = useRef(null);
 
   const targetPage = citationTarget?.page || null;
   const targetSnippet = citationTarget?.snippet || null;
+  const docId = doc?.id;
+  const docFileType = doc?.file_type;
+
+  // Reset transient UI state cleanly when switching documents
+  useEffect(() => {
+    setReanalyzeError('');
+    setShowFocusInput(false);
+    setFocusInput('');
+    setActiveTab('summary');
+  }, [docId]);
 
   // Sync tab and viewer position whenever a citation pill is clicked (including re-clicks on the same page)
   useEffect(() => {
     if (citationTarget) {
-      if (doc?.file_type === 'pdf' && !pdfUnavailable) {
+      if (docFileType === 'pdf' && !pdfUnavailable) {
         setActiveTab('preview');
       } else {
         setActiveTab('text');
       }
     }
-  }, [citationTarget, doc?.file_type, pdfUnavailable]);
+  }, [citationTarget, docFileType, pdfUnavailable]);
 
-  const docId = doc?.id;
-  const docFile = doc?.file;
-  const docFileType = doc?.file_type;
-
-  // Verify physical PDF availability (handles ephemeral storage loss gracefully)
+  // Fetch authenticated PDF via JWT-protected endpoint so preview works when DEBUG=False & isolates tenants
   useEffect(() => {
     let cancelled = false;
+    let objectUrl = '';
     setPdfUnavailable(false);
-    if (!docId || docFileType !== 'pdf' || !docFile) return;
+    setPdfBlobUrl('');
 
-    const url = getMediaUrl(docFile);
-    fetch(url, { method: 'HEAD' })
-      .then((res) => {
-        if (!cancelled && !res.ok) {
-          setPdfUnavailable(true);
-        }
+    if (!docId || docFileType !== 'pdf') {
+      setPdfLoading(false);
+      return;
+    }
+
+    setPdfLoading(true);
+    fetchDocumentFileBlob(docId)
+      .then((blobData) => {
+        if (cancelled) return;
+        const pdfBlob = new Blob([blobData], { type: 'application/pdf' });
+        objectUrl = URL.createObjectURL(pdfBlob);
+        setPdfBlobUrl(objectUrl);
       })
       .catch(() => {
         if (!cancelled) {
           setPdfUnavailable(true);
         }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setPdfLoading(false);
+        }
       });
 
     return () => {
       cancelled = true;
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
     };
-  }, [docId, docFile, docFileType]);
+  }, [docId, docFileType]);
 
   // Smoothly scroll to highlighted citation snippet inside Extracted Text view
   useEffect(() => {
@@ -373,12 +386,19 @@ export default function DocumentViewer({
                   )}
                 </div>
               )}
-              <iframe
-                key={`${getMediaUrl(doc.file)}-page-${targetPage || 'root'}`}
-                src={targetPage ? `${getMediaUrl(doc.file)}#page=${targetPage}` : getMediaUrl(doc.file)}
-                title="PDF Preview"
-                className="w-full flex-1 border-none"
-              />
+              {pdfLoading ? (
+                <div className="flex-1 flex flex-col items-center justify-center gap-2 text-zinc-400 text-xs">
+                  <Loader2 className="w-6 h-6 animate-spin text-indigo-400" />
+                  <span>Loading secure PDF preview...</span>
+                </div>
+              ) : pdfBlobUrl ? (
+                <iframe
+                  key={`${docId}-${pdfBlobUrl}-page-${targetPage || 'root'}`}
+                  src={targetPage ? `${pdfBlobUrl}#page=${targetPage}` : pdfBlobUrl}
+                  title="PDF Preview"
+                  className="w-full flex-1 border-none"
+                />
+              ) : null}
             </div>
           )
         )}

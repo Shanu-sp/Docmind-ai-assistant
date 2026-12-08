@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Sidebar from './components/Sidebar';
 import DocumentViewer from './components/DocumentViewer';
 import ChatPanel from './components/ChatPanel';
@@ -18,7 +18,7 @@ import {
   reindexDocument,
   fetchAIConfig
 } from './services/api';
-import { X, Loader2, Menu, FileText, MessageSquare, Plus } from 'lucide-react';
+import { X, Loader2, Menu, FileText, MessageSquare, Plus, AlertCircle } from 'lucide-react';
 
 function App() {
   const { isAuthenticated, loading: authLoading } = useAuth();
@@ -35,6 +35,8 @@ function App() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState('doc'); // 'doc' | 'chat'
   const [citationTarget, setCitationTarget] = useState(null); // { page, snippet, ts }
+  const [workspaceError, setWorkspaceError] = useState('');
+  const activeSessionIdRef = useRef(null);
 
   // Initial Data Fetching upon User Authentication
   useEffect(() => {
@@ -42,11 +44,13 @@ function App() {
       loadInitialData();
       loadAIConfig();
     } else {
+      activeSessionIdRef.current = null;
       setDocuments([]);
       setChatSessions([]);
       setActiveDocument(null);
       setActiveSession(null);
       setMessages([]);
+      setWorkspaceError('');
     }
   }, [isAuthenticated]);
 
@@ -84,6 +88,7 @@ function App() {
       }
     } catch (err) {
       console.error('Failed to load initial data:', err);
+      setWorkspaceError('Could not load your documents and chats. Please refresh the page.');
     }
   };
 
@@ -107,14 +112,15 @@ function App() {
     if (!session) {
       try {
         session = await createChatSession(doc.id, `Chat: ${doc.title}`);
-        const updatedSessions = [session, ...existingSessions];
-        setChatSessions(updatedSessions);
+        setChatSessions((prev) => [session, ...prev]);
       } catch (err) {
         console.error('Failed to create chat session:', err);
+        setWorkspaceError('Failed to initialize chat session for this document.');
         return;
       }
     }
 
+    activeSessionIdRef.current = session.id;
     setActiveSession(session);
     localStorage.setItem('activeSessionId', session.id);
     if (session.messages && Array.isArray(session.messages)) {
@@ -125,7 +131,26 @@ function App() {
     loadSessionMessages(session.id);
   };
 
+  const handleNewChatSession = async (targetDoc = activeDocument) => {
+    try {
+      const docId = targetDoc ? targetDoc.id : null;
+      const title = targetDoc ? `Chat: ${targetDoc.title}` : 'General AI Chat';
+      const newSession = await createChatSession(docId, title);
+      setChatSessions((prev) => [newSession, ...prev]);
+      activeSessionIdRef.current = newSession.id;
+      setActiveSession(newSession);
+      localStorage.setItem('activeSessionId', newSession.id);
+      setMessages([]);
+      setMobileTab('chat');
+      setIsMobileMenuOpen(false);
+    } catch (err) {
+      console.error('Failed to create new chat session:', err);
+      setWorkspaceError('Failed to create a new chat session.');
+    }
+  };
+
   const handleSelectSession = (session, existingDocs = documents) => {
+    activeSessionIdRef.current = session.id;
     setActiveSession(session);
     setCitationTarget(null);
     localStorage.setItem('activeSessionId', session.id);
@@ -174,13 +199,19 @@ function App() {
     try {
       const msgs = await fetchSessionMessages(sessionId);
       const messageList = Array.isArray(msgs) ? msgs : (msgs.results || []);
-      setMessages(messageList);
+      // Guard against stale async responses after rapid session switching
+      if (activeSessionIdRef.current === sessionId) {
+        setMessages(messageList);
+      }
       // Cache messages inside chatSessions array for instant zero-lag switching
       setChatSessions((prev) =>
         prev.map((s) => (s.id === sessionId ? { ...s, messages: messageList } : s))
       );
     } catch (err) {
       console.error('Failed to load messages:', err);
+      if (activeSessionIdRef.current === sessionId) {
+        setWorkspaceError('Could not load conversation history for this session.');
+      }
     }
   };
 
@@ -205,6 +236,7 @@ function App() {
         if (updatedDocs.length > 0) {
           handleSelectDocument(updatedDocs[0], updatedSessions);
         } else {
+          activeSessionIdRef.current = null;
           setActiveDocument(null);
           setActiveSession(null);
           localStorage.removeItem('activeDocumentId');
@@ -214,6 +246,7 @@ function App() {
       }
     } catch (err) {
       console.error('Failed to delete document:', err);
+      setWorkspaceError('Failed to delete document. Please try again.');
     }
   };
 
@@ -227,6 +260,7 @@ function App() {
         if (updatedSessions.length > 0) {
           handleSelectSession(updatedSessions[0]);
         } else {
+          activeSessionIdRef.current = null;
           setActiveSession(null);
           localStorage.removeItem('activeSessionId');
           setMessages([]);
@@ -234,6 +268,7 @@ function App() {
       }
     } catch (err) {
       console.error('Failed to delete chat session:', err);
+      setWorkspaceError('Failed to delete chat session. Please try again.');
     }
   };
 
@@ -257,15 +292,18 @@ function App() {
       setDocuments((prev) => prev.map((d) => (d.id === docId ? updatedDoc : d)));
     } catch (err) {
       console.error('Failed to reindex document:', err);
+      setWorkspaceError('Vector re-indexing failed for this document.');
     }
   };
 
   const handleSendMessage = async (content) => {
     setSending(true);
     setInitialPrompt('');
+    setWorkspaceError('');
 
-    // Optimistically add user message
-    const tempUserMsg = { sender: 'user', content, timestamp: new Date().toISOString() };
+    // Optimistically add user message with unique client marker
+    const optimisticId = `opt-${Date.now()}`;
+    const tempUserMsg = { _optimisticId: optimisticId, sender: 'user', content, timestamp: new Date().toISOString() };
     setMessages((prev) => [...prev, tempUserMsg]);
 
     try {
@@ -276,26 +314,30 @@ function App() {
         const title = activeDocument ? `Chat: ${activeDocument.title}` : 'General AI Chat';
         currentSession = await createChatSession(docId, title);
         setChatSessions((prev) => [currentSession, ...prev]);
+        activeSessionIdRef.current = currentSession.id;
         setActiveSession(currentSession);
         localStorage.setItem('activeSessionId', currentSession.id);
       }
 
-      const response = await sendChatMessage(currentSession.id, content);
+      const targetSessionId = currentSession.id;
+      const response = await sendChatMessage(targetSessionId, content);
       if (response.user_message && response.assistant_message) {
-        const updatedList = [
-          ...messages,
-          response.user_message,
-          response.assistant_message
-        ];
-        setMessages((prev) => [
-          ...prev.slice(0, prev.length - 1),
-          response.user_message,
-          response.assistant_message
-        ]);
+        if (activeSessionIdRef.current === targetSessionId) {
+          setMessages((prev) => [
+            ...prev.filter((m) => m._optimisticId !== optimisticId),
+            response.user_message,
+            response.assistant_message
+          ]);
+        }
         setChatSessions((prevSessions) =>
-          prevSessions.map((s) =>
-            s.id === currentSession.id ? { ...s, messages: updatedList } : s
-          )
+          prevSessions.map((s) => {
+            if (s.id !== targetSessionId) return s;
+            const baseMsgs = Array.isArray(s.messages) ? s.messages : [];
+            return {
+              ...s,
+              messages: [...baseMsgs, response.user_message, response.assistant_message]
+            };
+          })
         );
       }
     } catch (err) {
@@ -306,7 +348,12 @@ function App() {
         content: detail ? `⚠️ ${detail}` : '⚠️ Server is currently spinning up or unreachable. Please try your question again in a moment.',
         timestamp: new Date().toISOString()
       };
-      setMessages((prev) => [...prev, errorMsg]);
+      // Roll back unsaved optimistic user message and restore text into input for easy retry
+      setMessages((prev) => [
+        ...prev.filter((m) => m._optimisticId !== optimisticId),
+        errorMsg
+      ]);
+      setInitialPrompt(content);
     } finally {
       setSending(false);
     }
@@ -355,6 +402,7 @@ function App() {
         onDeleteDocument={handleDeleteDocument}
         onReindexDocument={handleReindexDocument}
         onDeleteSession={handleDeleteSession}
+        onNewChatClick={() => handleNewChatSession(activeDocument)}
         aiConfig={aiConfig}
         onOpenConfigModal={() => {
           setShowConfigModal(true);
@@ -416,7 +464,23 @@ function App() {
       </header>
 
       {/* Main Workspace (Desktop: Side-by-side, Mobile: Switched by mobileTab) */}
-      <main className="flex flex-1 flex-col lg:flex-row overflow-hidden min-h-0">
+      <main className="relative flex flex-1 flex-col lg:flex-row overflow-hidden min-h-0">
+        {workspaceError && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 max-w-md w-[90%] bg-rose-950/95 border border-rose-700/80 text-rose-200 px-3.5 py-2 rounded-xl shadow-lg flex items-center justify-between gap-2 text-xs backdrop-blur-md">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0" />
+              <span className="truncate">{workspaceError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setWorkspaceError('')}
+              className="text-rose-300 hover:text-white p-0.5 flex-shrink-0"
+              aria-label="Dismiss error"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
         {/* Document Viewer & Insights Pane */}
         <div className={`flex-1 flex flex-col min-h-0 overflow-hidden ${mobileTab === 'doc' ? 'flex' : 'hidden lg:flex'}`}>
           <DocumentViewer

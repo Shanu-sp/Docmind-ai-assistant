@@ -17,6 +17,13 @@ class ChatSessionSerializer(serializers.ModelSerializer):
         fields = ['id', 'document', 'document_title', 'title', 'messages', 'created_at', 'updated_at']
         read_only_fields = ['id', 'created_at', 'updated_at']
 
+    def validate_document(self, value):
+        request = self.context.get('request')
+        if value and request and request.user and request.user.is_authenticated:
+            if value.user_id != request.user.id:
+                raise serializers.ValidationError("You do not have permission to access this document.")
+        return value
+
 
 class ChatMessageCreateSerializer(serializers.Serializer):
     content = serializers.CharField(required=True)

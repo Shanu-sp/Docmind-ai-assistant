@@ -55,6 +55,8 @@ export default function LoginModal() {
     }
   };
 
+  const hasGoogleClientId = Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/90 backdrop-blur-md p-4 animate-fade-in">
       <div className="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl p-7 shadow-2xl space-y-5 text-zinc-100 animate-in fade-in zoom-in-95 duration-200">
@@ -111,25 +113,29 @@ export default function LoginModal() {
         )}
 
         {/* Google SSO */}
-        <div className="flex justify-center">
-          <GoogleLogin
-            onSuccess={handleGoogleSuccess}
-            onError={handleGoogleError}
-            theme="filled_black"
-            shape="pill"
-            size="large"
-            text="continue_with"
-            width="350"
-          />
-        </div>
+        {hasGoogleClientId && (
+          <>
+            <div className="flex justify-center max-w-full overflow-hidden">
+              <GoogleLogin
+                onSuccess={handleGoogleSuccess}
+                onError={handleGoogleError}
+                theme="filled_black"
+                shape="pill"
+                size="large"
+                text="continue_with"
+                width="290"
+              />
+            </div>
 
-        {/* Divider */}
-        <div className="relative flex items-center justify-center">
-          <div className="w-full border-t border-zinc-800" />
-          <span className="absolute px-3 bg-zinc-900 text-[10px] uppercase font-semibold text-zinc-500 tracking-wider">
-            or continue with email
-          </span>
-        </div>
+            {/* Divider */}
+            <div className="relative flex items-center justify-center">
+              <div className="w-full border-t border-zinc-800" />
+              <span className="absolute px-3 bg-zinc-900 text-[10px] uppercase font-semibold text-zinc-500 tracking-wider">
+                or continue with email
+              </span>
+            </div>
+          </>
+        )}
 
         {/* Email & Password Form */}
         <form onSubmit={handleEmailSubmit} className="space-y-3">

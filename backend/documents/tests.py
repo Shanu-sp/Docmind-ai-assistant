@@ -321,6 +321,40 @@ class DocumentUploadAndExtractionTests(TestCase):
         self.assertEqual(self.client.post(f"/api/documents/{other_doc.id}/reindex/").status_code, status.HTTP_404_NOT_FOUND)
         self.assertEqual(self.client.post(f"/api/documents/{other_doc.id}/reanalyze/").status_code, status.HTTP_404_NOT_FOUND)
         self.assertEqual(self.client.delete(f"/api/documents/{other_doc.id}/").status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self.client.get(f"/api/documents/{other_doc.id}/file/").status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_upload_rejects_spoofed_pdf_magic_bytes(self):
+        fake_pdf = SimpleUploadedFile("malware.pdf", b"MZ\x90\x00not-a-pdf", content_type="application/pdf")
+        response = self.client.post("/api/documents/", {"file": fake_pdf}, format="multipart")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    @patch("documents.views.LLMService.summarize_document")
+    @patch("ai.services.embeddings.EmbeddingService.generate_batch_embeddings")
+    def test_upload_truncates_overlong_filename_and_cleans_disk_on_delete(
+        self, mock_batch_embeddings, mock_summarize
+    ):
+        mock_summarize.return_value = {"executive_summary": ["Ok"], "suggested_questions": ["Q?"]}
+        mock_batch_embeddings.side_effect = lambda texts: [[0.01] * 768 for _ in texts]
+
+        long_name = ("A" * 290) + ".txt"
+        uploaded = SimpleUploadedFile(long_name, b"Valid text content for file cleanup test.", content_type="text/plain")
+        resp = self.client.post("/api/documents/", {"file": uploaded}, format="multipart")
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+
+        doc = Document.objects.get(id=resp.json()["id"])
+        self.assertEqual(len(doc.title), 255)
+        file_path = doc.file.path
+        self.assertTrue(os.path.exists(file_path))
+
+        # Owner can stream file via authenticated /file/ endpoint
+        file_resp = self.client.get(f"/api/documents/{doc.id}/file/")
+        self.assertEqual(file_resp.status_code, status.HTTP_200_OK)
+        file_resp.close()
+
+        # Deleting document removes physical file from disk
+        del_resp = self.client.delete(f"/api/documents/{doc.id}/")
+        self.assertEqual(del_resp.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(os.path.exists(file_path))
 
 
 

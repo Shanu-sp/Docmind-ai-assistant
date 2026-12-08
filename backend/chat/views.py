@@ -47,6 +47,9 @@ class ChatSessionViewSet(viewsets.ModelViewSet):
 
         return Response(self.get_serializer(session).data, status=status.HTTP_201_CREATED)
 
+    def perform_update(self, serializer):
+        serializer.save(user=self.request.user)
+
     @action(detail=True, methods=['get'], url_path='messages')
     def list_messages(self, request, pk=None):
         session = self.get_object()

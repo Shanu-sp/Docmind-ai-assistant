@@ -208,5 +208,18 @@ class ChatOrchestrationEndpointTests(TestCase):
             status.HTTP_404_NOT_FOUND,
         )
 
+    def test_patch_chat_session_blocks_cross_tenant_document_idor(self):
+        other_user = User.objects.create_user(username="victim@example.com", password="Zx9!Password123")
+        victim_doc = Document.objects.create(user=other_user, title="Victim Secret", extracted_text="Top Secret")
+
+        resp = self.client.patch(
+            f"/api/chat/sessions/{self.session.id}/",
+            {"document": victim_doc.id},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.session.refresh_from_db()
+        self.assertEqual(self.session.document_id, self.doc.id)
+
 
 
