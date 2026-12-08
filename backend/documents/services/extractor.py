@@ -47,62 +47,131 @@ class DocumentExtractor:
 
     @classmethod
     def _extract_pdf_pages(cls, file_path: str) -> List[Dict[str, Any]]:
-        pages: List[Dict[str, Any]] = []
+        page_map: Dict[int, str] = {}
+        total_pdf_pages = 0
 
         # 1. Primary extractor: pdfplumber (best for layout and table text)
         try:
             with pdfplumber.open(file_path) as pdf:
+                total_pdf_pages = len(pdf.pages)
                 for idx, page in enumerate(pdf.pages, start=1):
-                    page_text = page.extract_text() or ""
-                    clean_text = page_text.strip()
-                    if clean_text:
-                        pages.append({"page_number": idx, "text": clean_text})
+                    page_text = (page.extract_text() or "").strip()
+                    page_map[idx] = page_text
         except Exception as e:
             logger.warning(f"pdfplumber extraction failed for {file_path}: {e}. Trying pypdf...")
-            pages = []
+            page_map = {}
 
-        # 2. Secondary fallback: pypdf (handles encrypted or compressed PDFs)
-        if not pages:
+        # 2. Secondary fallback: pypdf (recovers entire PDF or individual sparse pages)
+        sparse_pages = [
+            p for p in range(1, total_pdf_pages + 1)
+            if len(page_map.get(p, "")) < 20
+        ] if total_pdf_pages else []
+
+        if not page_map or sparse_pages:
             try:
                 reader = pypdf.PdfReader(file_path)
+                total_pdf_pages = max(total_pdf_pages, len(reader.pages))
                 for idx, page in enumerate(reader.pages, start=1):
-                    p_text = page.extract_text() or ""
-                    clean_text = p_text.strip()
-                    if clean_text:
-                        pages.append({"page_number": idx, "text": clean_text})
+                    if len(page_map.get(idx, "")) < 20:
+                        p_text = (page.extract_text() or "").strip()
+                        if len(p_text) > len(page_map.get(idx, "")):
+                            page_map[idx] = p_text
             except Exception as e:
                 logger.warning(f"pypdf fallback failed for {file_path}: {e}")
 
-        # 3. Tertiary fallback: Gemini Multimodal OCR (for scanned images / pure picture PDFs)
-        total_extracted_chars = sum(len(p["text"]) for p in pages)
+        # 3. Tertiary fallback: Gemini Multimodal OCR for scanned PDFs or mixed scanned pages
+        total_extracted_chars = sum(len(t) for t in page_map.values())
+        missing_pages = [
+            p for p in range(1, total_pdf_pages + 1)
+            if len(page_map.get(p, "")) < 20
+        ] if total_pdf_pages else []
+
         if total_extracted_chars < 50:
-            logger.info(f"PDF {file_path} contains minimal selectable text ({total_extracted_chars} chars). Attempting Gemini Multimodal OCR fallback...")
+            logger.info(
+                f"PDF {file_path} contains minimal selectable text ({total_extracted_chars} chars). "
+                "Attempting full Gemini Multimodal OCR fallback..."
+            )
             ocr_pages = cls._gemini_ocr_pdf(file_path)
             if ocr_pages:
                 return ocr_pages
+        elif missing_pages:
+            logger.info(
+                f"PDF {file_path} has {len(missing_pages)} sparse/scanned page(s) {missing_pages}. "
+                "Attempting targeted Gemini OCR..."
+            )
+            ocr_pages = cls._gemini_ocr_pdf(file_path, target_pages=missing_pages)
+            for ocr_p in ocr_pages:
+                p_num = ocr_p.get("page_number")
+                p_txt = (ocr_p.get("text") or "").strip()
+                if p_num and p_txt and len(p_txt) > len(page_map.get(p_num, "")):
+                    page_map[p_num] = p_txt
 
+        pages = [
+            {"page_number": p_num, "text": page_map[p_num]}
+            for p_num in sorted(page_map.keys())
+            if page_map[p_num]
+        ]
         return pages or [{"page_number": 1, "text": ""}]
 
     @classmethod
-    def _gemini_ocr_pdf(cls, file_path: str) -> List[Dict[str, Any]]:
+    def _gemini_ocr_pdf(cls, file_path: str, target_pages: List[int] = None) -> List[Dict[str, Any]]:
         try:
             from ai.services import GeminiProvider
             provider = GeminiProvider()
-            if not provider.client:
+            clients_pool = provider._get_clients_to_try()
+            if not clients_pool:
                 return []
 
-            uploaded_file = provider.client.files.upload(file=file_path)
-            prompt = (
-                "Extract all text from this document accurately page by page without omission.\n"
-                "Format each page strictly starting with a marker like this:\n"
-                "--- PAGE [page_number] ---\n"
-                "Followed by the page text."
-            )
-            response = provider.client.models.generate_content(
-                model=provider.model,
-                contents=[uploaded_file, prompt]
-            )
-            raw_text = response.text.strip() if response and response.text else ""
+            if target_pages:
+                page_list = ", ".join(str(p) for p in target_pages)
+                prompt = (
+                    f"Extract all text accurately from ONLY page(s) {page_list} of this document without omission.\n"
+                    "Format each requested page strictly starting with a marker like this:\n"
+                    "--- PAGE [page_number] ---\n"
+                    "Followed by the page text."
+                )
+            else:
+                prompt = (
+                    "Extract all text from this document accurately page by page without omission.\n"
+                    "Format each page strictly starting with a marker like this:\n"
+                    "--- PAGE [page_number] ---\n"
+                    "Followed by the page text."
+                )
+
+            raw_text = ""
+            models_to_try = provider._get_models_to_try()[:2]
+            attempts = 0
+            max_attempts = 3
+
+            for client, key_tag in clients_pool:
+                if attempts >= max_attempts or raw_text:
+                    break
+                uploaded_file = None
+                try:
+                    uploaded_file = client.files.upload(file=file_path)
+                    for model_name in models_to_try:
+                        if attempts >= max_attempts:
+                            break
+                        attempts += 1
+                        try:
+                            response = client.models.generate_content(
+                                model=model_name,
+                                contents=[uploaded_file, prompt]
+                            )
+                            if response and response.text and response.text.strip():
+                                raw_text = response.text.strip()
+                                break
+                        except Exception as model_err:
+                            logger.warning(f"Gemini OCR [Key {key_tag} / Model {model_name}] failed: {model_err}")
+                except Exception as key_err:
+                    logger.warning(f"Gemini OCR upload failed [Key {key_tag}]: {key_err}")
+                finally:
+                    if uploaded_file is not None and getattr(uploaded_file, "name", None):
+                        try:
+                            client.files.delete(name=uploaded_file.name)
+                        except Exception as del_err:
+                            logger.debug(f"Could not delete temporary Gemini OCR file: {del_err}")
+
             if not raw_text:
                 return []
 
@@ -115,7 +184,8 @@ class DocumentExtractor:
                     if page_content:
                         ocr_pages.append({"page_number": page_num, "text": page_content})
             else:
-                ocr_pages.append({"page_number": 1, "text": raw_text})
+                default_page = target_pages[0] if target_pages else 1
+                ocr_pages.append({"page_number": default_page, "text": raw_text})
 
             return ocr_pages
         except Exception as ocr_err:

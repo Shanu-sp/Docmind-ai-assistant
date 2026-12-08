@@ -38,10 +38,12 @@ class DocumentViewSet(viewsets.ModelViewSet):
             file_size=uploaded_file.size
         )
 
-        # 2. Extract Text & IMMEDIATELY save to database (Guarantees text is never lost!)
+        # 2. Extract Text & Pages in a single pass & IMMEDIATELY save to database
+        extracted_pages = []
         extracted_text = ""
         try:
-            extracted_text = DocumentExtractor.extract_text(document.file.path, ext)
+            extracted_pages = DocumentExtractor.extract_pages(document.file.path, ext)
+            extracted_text = "\n\n".join(p["text"] for p in extracted_pages if (p.get("text") or "").strip())
             document.extracted_text = extracted_text or ""
             document.save(update_fields=['extracted_text'])
         except Exception as ext_e:
@@ -73,10 +75,10 @@ class DocumentViewSet(viewsets.ModelViewSet):
             ]
             document.save(update_fields=['executive_summary', 'suggested_questions'])
 
-        # 4. RAG Vector Indexing Pipeline (Chunking & Embedding)
+        # 4. RAG Vector Indexing Pipeline (Chunking & Embedding using pre-extracted pages)
         try:
             indexer = DocumentIndexer()
-            indexer.index_document(document)
+            indexer.index_document(document, pre_extracted_pages=extracted_pages)
             document.refresh_from_db()
         except Exception as e:
             logger.error(f"Vector indexing failed for document {document.id}: {e}")

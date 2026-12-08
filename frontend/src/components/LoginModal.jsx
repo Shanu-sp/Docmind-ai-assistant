@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { GoogleLogin } from '@react-oauth/google';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
 import { Bot, FileText, Lock, Mail, Key, User, ArrowRight, Eye, EyeOff, Loader2 } from 'lucide-react';
 
 export default function LoginModal() {

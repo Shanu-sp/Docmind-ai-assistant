@@ -124,7 +124,14 @@ class RecursiveSemanticChunker:
             if end >= total_len:
                 break
 
-            # Advance by chunk step minus overlap
-            start = max(end - self.chunk_overlap, start + 1)
+            # Advance by chunk step minus overlap, snapping forward to a clean word boundary
+            raw_next_start = max(end - self.chunk_overlap, start + 1)
+            next_start = raw_next_start
+            if raw_next_start > 0 and not clean_text[raw_next_start - 1].isspace():
+                ws_match = re.search(r'\s+', clean_text[raw_next_start:end])
+                if ws_match and (raw_next_start + ws_match.end()) < end:
+                    next_start = raw_next_start + ws_match.end()
+
+            start = max(next_start, start + 1)
 
         return results

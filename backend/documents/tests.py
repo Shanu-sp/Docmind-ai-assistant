@@ -249,6 +249,79 @@ class DocumentUploadAndExtractionTests(TestCase):
         data = response.json()
         self.assertEqual(data["indexing_status"], "ready")
 
+    def test_chunker_overlap_snaps_to_word_boundaries(self):
+        from documents.services.chunker import RecursiveSemanticChunker
+
+        chunker = RecursiveSemanticChunker(chunk_size=120, chunk_overlap=35, min_chunk_size=20)
+        text = (
+            "Engineering principles problem solving building scalable web applications. "
+            "Fullstack architecture includes PostgreSQL vector indexing and Gemini orchestration. "
+            "Reliable production pipelines enforce boundary preservation across overlapping segments."
+        )
+        chunks = chunker.chunk_text(text)
+        self.assertGreater(len(chunks), 1)
+        for idx, c in enumerate(chunks):
+            content = c["content"]
+            if idx > 0:
+                # Overlap start must match the beginning of a complete word from source text
+                prefix_word = content.split()[0]
+                self.assertIn(f" {prefix_word}", text)
+
+    @patch("documents.views.DocumentExtractor.extract_pages", wraps=None)
+    @patch("documents.views.LLMService.summarize_document")
+    @patch("ai.services.embeddings.EmbeddingService.generate_batch_embeddings")
+    def test_upload_single_pass_extraction_avoids_duplicate_parse(
+        self, mock_batch_embeddings, mock_summarize, mock_extract_pages
+    ):
+        mock_extract_pages.return_value = [{"page_number": 1, "text": "Single pass extraction text body."}]
+        mock_summarize.return_value = {"executive_summary": ["Summary"], "suggested_questions": ["Q1?"]}
+        mock_batch_embeddings.side_effect = lambda texts: [[0.01] * 768 for _ in texts]
+
+        uploaded_file = SimpleUploadedFile("single_pass.txt", b"Single pass extraction text body.", content_type="text/plain")
+        response = self.client.post("/api/documents/", {"file": uploaded_file}, format="multipart")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        mock_extract_pages.assert_called_once()
+
+    @patch("documents.views.LLMService.summarize_document")
+    def test_reanalyze_recovers_missing_text_from_disk(self, mock_summarize):
+        import tempfile
+        mock_summarize.return_value = {"executive_summary": ["Recovered summary"], "suggested_questions": ["Q?"]}
+
+        with tempfile.NamedTemporaryFile(suffix=".txt", delete=False, mode="w", encoding="utf-8") as tmp:
+            tmp.write("Recovered disk text content for reanalysis.")
+            tmp_path = tmp.name
+
+        try:
+            doc = Document.objects.create(
+                user=self.user,
+                title="Recoverable.txt",
+                file_type="txt",
+                extracted_text=""
+            )
+            with open(tmp_path, "rb") as f:
+                doc.file.save("Recoverable.txt", SimpleUploadedFile("Recoverable.txt", f.read()), save=True)
+            doc.extracted_text = ""
+            doc.save(update_fields=["extracted_text"])
+
+            response = self.client.post(f"/api/documents/{doc.id}/reanalyze/")
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            doc.refresh_from_db()
+            self.assertIn("Recovered disk text content", doc.extracted_text)
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+            if doc.file and os.path.exists(doc.file.path):
+                os.remove(doc.file.path)
+
+    def test_document_viewset_tenant_isolation(self):
+        other_user = User.objects.create_user(username="other@example.com", password="password123")
+        other_doc = Document.objects.create(user=other_user, title="Secret Doc", extracted_text="Confidential")
+
+        self.assertEqual(self.client.get(f"/api/documents/{other_doc.id}/").status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self.client.post(f"/api/documents/{other_doc.id}/reindex/").status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self.client.post(f"/api/documents/{other_doc.id}/reanalyze/").status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self.client.delete(f"/api/documents/{other_doc.id}/").status_code, status.HTTP_404_NOT_FOUND)
+
 
 
 

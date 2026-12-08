@@ -37,7 +37,13 @@ class AIConfigView(APIView):
             return Response({"error": "Invalid API Key format or client initialization failure."}, status=status.HTTP_400_BAD_REQUEST)
 
         import os
+        existing_pool = [k.strip() for k in os.environ.get("GEMINI_API_KEYS", "").split(",") if k.strip() and k.strip() != api_key]
         os.environ["GEMINI_API_KEY"] = api_key
-        return Response({"message": "API key successfully configured.", "has_api_key": True}, status=status.HTTP_200_OK)
+        os.environ["GEMINI_API_KEYS"] = ",".join([api_key] + existing_pool)
+        return Response({
+            "message": "API key successfully configured for the active server process. Set GEMINI_API_KEYS in environment variables for permanent persistence across restarts.",
+            "has_api_key": True,
+            "model": test_provider.model
+        }, status=status.HTTP_200_OK)
 
 

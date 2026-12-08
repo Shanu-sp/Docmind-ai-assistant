@@ -172,5 +172,41 @@ class ChatOrchestrationEndpointTests(TestCase):
         self.assertEqual(len(assistant_msg.citations), 1)
         self.assertEqual(assistant_msg.citations[0]["chunk_id"], 99)
 
+    @patch("chat.services.chat_service.LLMService.answer_question")
+    def test_failed_document_fast_rejection_skips_llm(self, mock_answer):
+        self.doc.indexing_status = "failed"
+        self.doc.save(update_fields=["indexing_status"])
+
+        url = f"/api/chat/sessions/{self.session.id}/send-message/"
+        response = self.client.post(url, {"content": "Summarize this"}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        data = response.json()["assistant_message"]
+        self.assertTrue(data["content"].startswith("⚠️"))
+        self.assertEqual(data["citations"], [])
+        mock_answer.assert_not_called()
+
+    @patch("chat.services.chat_service.HybridRetriever.retrieve")
+    @patch("chat.services.chat_service.LLMService.answer_question")
+    def test_greeting_skips_retrieval_and_citations(self, mock_answer, mock_retrieve):
+        mock_answer.return_value = "Hello! How can I help you today?"
+
+        url = f"/api/chat/sessions/{self.session.id}/send-message/"
+        response = self.client.post(url, {"content": "Hello!"}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        mock_retrieve.assert_not_called()
+        self.assertEqual(response.json()["assistant_message"]["citations"], [])
+
+    def test_chat_session_viewset_tenant_isolation(self):
+        other_user = User.objects.create_user(username="otherchat@example.com", password="password123")
+        other_session = ChatSession.objects.create(user=other_user, title="Private Session")
+
+        self.assertEqual(self.client.get(f"/api/chat/sessions/{other_session.id}/messages/").status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(
+            self.client.post(f"/api/chat/sessions/{other_session.id}/send-message/", {"content": "Steal info"}, format="json").status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
 
 

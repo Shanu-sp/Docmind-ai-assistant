@@ -94,6 +94,11 @@ export const reanalyzeDocument = async (id, focus = null) => {
   return response.data;
 };
 
+export const reindexDocument = async (id) => {
+  const response = await apiClient.post(`/documents/${id}/reindex/`);
+  return response.data;
+};
+
 // Chat Endpoints
 export const fetchChatSessions = async () => {
   const response = await apiClient.get('/chat/sessions/');

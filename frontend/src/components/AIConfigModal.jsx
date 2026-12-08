@@ -19,8 +19,9 @@ export default function AIConfigModal({ isOpen, onClose, currentConfig, onConfig
     setSuccessMsg('');
 
     try {
-      await updateAIConfig(apiKey.trim());
-      setSuccessMsg('API Key successfully validated and configured for Gemini 2.5 Flash!');
+      const resp = await updateAIConfig(apiKey.trim());
+      const modelLabel = resp?.model || 'Gemini AI';
+      setSuccessMsg(`API Key successfully validated and configured for ${modelLabel}!`);
       setTimeout(() => {
         setLoading(false);
         if (onConfigUpdated) onConfigUpdated();

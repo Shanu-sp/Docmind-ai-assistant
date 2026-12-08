@@ -18,21 +18,24 @@ class EmbeddingService:
     def __init__(self, provider: GeminiProvider = None):
         self.provider = provider or GeminiProvider()
 
-    def generate_embedding(self, text: str) -> List[float]:
+    def generate_embedding(self, text: str, task_type: str = "RETRIEVAL_QUERY") -> List[float]:
         """
-        Generates a 768-dimensional float embedding vector for a single text fragment.
+        Generates a 768-dimensional float embedding vector for a single search query or fragment.
+        Defaults to RETRIEVAL_QUERY for asymmetric search accuracy.
         """
-        results = self.generate_batch_embeddings([text])
+        results = self.generate_batch_embeddings([text], task_type=task_type)
         if not results:
             raise RuntimeError("Failed to generate embedding for text fragment.")
         return results[0]
 
-    def generate_batch_embeddings(self, texts: List[str]) -> List[List[float]]:
+    def generate_batch_embeddings(self, texts: List[str], task_type: str = "RETRIEVAL_DOCUMENT") -> List[List[float]]:
         """
         Embeds multiple text fragments in batches of up to 50 items per API call.
+        Defaults to RETRIEVAL_DOCUMENT for indexed corpus chunks.
 
         Args:
             texts: List of text strings to embed.
+            task_type: Gemini embedding task type (RETRIEVAL_DOCUMENT | RETRIEVAL_QUERY).
 
         Returns:
             List of 768-dimensional float vectors matching the input order.
@@ -52,6 +55,10 @@ class EmbeddingService:
 
         all_embeddings: List[List[float]] = []
 
+        embed_config = {"output_dimensionality": self.TARGET_DIMENSION}
+        if task_type:
+            embed_config["task_type"] = task_type
+
         # Process in batches
         for i in range(0, len(clean_texts), self.BATCH_SIZE):
             batch = clean_texts[i:i + self.BATCH_SIZE]
@@ -63,7 +70,7 @@ class EmbeddingService:
                     response = client.models.embed_content(
                         model=self.MODEL_NAME,
                         contents=batch,
-                        config={"output_dimensionality": self.TARGET_DIMENSION}
+                        config=embed_config
                     )
 
                     if not response or not response.embeddings:

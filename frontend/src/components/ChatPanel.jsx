@@ -43,7 +43,7 @@ export default function ChatPanel({
   const sanitizeSnippet = (text) => {
     if (!text) return '';
     return text
-      .replace(/^[\s•\-\*#|]+/, '') // strip leading bullet symbols
+      .replace(/^[\s•\-*#|]+/, '') // strip leading bullet symbols
       .replace(/[\s\n\r]+/g, ' ')   // collapse whitespace & newlines
       .trim();
   };
@@ -53,7 +53,7 @@ export default function ChatPanel({
   const formatMessageContentWithCitations = (content) => {
     if (!content) return '';
     return content
-      .replace(/\[Source\s+(\d+)\s*\((?:Page\s*)?(\d+)\)\]/gi, '[Page $2](#jump-page-$2)')
+      .replace(/\[Source\s+(\d+)\s*\((?:Page\s*)?(\d+)\)\]/gi, '[Page $2](#jump-page-$2-$1)')
       .replace(/\[Source\s+(\d+)\]/gi, '[Source $1](#jump-source-$1)');
   };
 
@@ -141,19 +141,61 @@ export default function ChatPanel({
                           components={{
                             a: ({ href, children, ...props }) => {
                               if (href && href.startsWith('#jump-page-')) {
-                                const pageNum = parseInt(href.replace('#jump-page-', ''), 10);
+                                const parts = href.replace('#jump-page-', '').split('-');
+                                const pageNum = parseInt(parts[0], 10);
+                                const sourceNum = parts[1] ? parseInt(parts[1], 10) : null;
+                                const matched = (msg.citations || []).find(
+                                  (c) => (sourceNum && Number(c.source_id) === sourceNum) || Number(c.page_number) === pageNum
+                                );
                                 return (
                                   <button
                                     type="button"
                                     onClick={(e) => {
                                       e.preventDefault();
-                                      onCitationClick && onCitationClick({ page: pageNum });
+                                      if (onCitationClick) {
+                                        onCitationClick({
+                                          page: pageNum,
+                                          documentId: matched?.document_id,
+                                          snippet: matched?.snippet
+                                        });
+                                      }
                                     }}
                                     className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 text-[11px] font-semibold text-emerald-300 bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-700/60 rounded-md cursor-pointer transition-all active:scale-95 shadow-sm align-baseline"
                                     title={`Click to jump to Page ${pageNum} in viewer`}
                                   >
                                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
                                     <span>{children}</span>
+                                  </button>
+                                );
+                              }
+                              if (href && href.startsWith('#jump-source-')) {
+                                const sourceNum = parseInt(href.replace('#jump-source-', ''), 10);
+                                const matched = (msg.citations || []).find(
+                                  (c) => Number(c.source_id) === sourceNum
+                                );
+                                const targetPage = matched?.page_number || null;
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      if (onCitationClick && matched) {
+                                        onCitationClick({
+                                          page: targetPage,
+                                          documentId: matched.document_id,
+                                          snippet: matched.snippet
+                                        });
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 text-[11px] font-semibold text-emerald-300 bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-700/60 rounded-md cursor-pointer transition-all active:scale-95 shadow-sm align-baseline"
+                                    title={
+                                      targetPage
+                                        ? `Source ${sourceNum} (Page ${targetPage}) — Click to jump in viewer`
+                                        : `Source ${sourceNum}`
+                                    }
+                                  >
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                                    <span>{targetPage ? `Page ${targetPage}` : children}</span>
                                   </button>
                                 );
                               }
@@ -193,27 +235,29 @@ export default function ChatPanel({
                               const cleanSnippet = sanitizeSnippet(citation.snippet);
                               const pageNum = citation.page_number;
                               const pageLabel = pageNum ? `Page ${pageNum}` : `Source ${citation.source_id || cIdx + 1}`;
+                              const showDocTitle = citation.document_title && activeSession && !activeSession.document;
                               return (
                                 <button
                                   key={cIdx}
                                   type="button"
-                                  onClick={() =>
-                                    onCitationClick &&
-                                    onCitationClick({
-                                      page: pageNum,
-                                      sourceId: citation.source_id,
-                                      chunkId: citation.chunk_id
-                                    })
-                                  }
+                                  onClick={() => {
+                                    if (onCitationClick) {
+                                      onCitationClick({
+                                        page: pageNum,
+                                        documentId: citation.document_id,
+                                        snippet: cleanSnippet
+                                      });
+                                    }
+                                  }}
                                   className="group/pill inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-emerald-300 bg-zinc-900/90 hover:bg-emerald-950/70 border border-zinc-700/60 hover:border-emerald-600/70 rounded-lg transition-all text-left cursor-pointer active:scale-95 shadow-sm max-w-full"
                                   title={
                                     cleanSnippet
-                                      ? `${pageLabel}: "${cleanSnippet}"\nClick to view in document`
+                                      ? `${citation.document_title ? citation.document_title + ' — ' : ''}${pageLabel}: "${cleanSnippet}"\nClick to view in document`
                                       : `Click to view ${pageLabel} in document`
                                   }
                                 >
                                   <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex-shrink-0">
-                                    {pageLabel}
+                                    {showDocTitle ? `${citation.document_title.slice(0, 14)}… · ${pageLabel}` : pageLabel}
                                   </span>
                                   {cleanSnippet && (
                                     <span className="text-[11px] text-zinc-400 truncate max-w-[140px] sm:max-w-[190px] group-hover/pill:text-zinc-200">

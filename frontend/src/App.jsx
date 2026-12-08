@@ -5,7 +5,7 @@ import ChatPanel from './components/ChatPanel';
 import DocumentUpload from './components/DocumentUpload';
 import AIConfigModal from './components/AIConfigModal';
 import LoginModal from './components/LoginModal';
-import { useAuth } from './context/AuthContext';
+import { useAuth } from './context/useAuth';
 import {
   fetchDocuments,
   fetchChatSessions,
@@ -15,6 +15,7 @@ import {
   sendChatMessage,
   deleteDocument,
   reanalyzeDocument,
+  reindexDocument,
   fetchAIConfig
 } from './services/api';
 import { X, Loader2, Menu, FileText, MessageSquare, Plus } from 'lucide-react';
@@ -33,7 +34,7 @@ function App() {
   const [initialPrompt, setInitialPrompt] = useState('');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState('doc'); // 'doc' | 'chat'
-  const [targetPage, setTargetPage] = useState(null); // Active PDF citation page jump
+  const [citationTarget, setCitationTarget] = useState(null); // { page, snippet, ts }
 
   // Initial Data Fetching upon User Authentication
   useEffect(() => {
@@ -97,7 +98,7 @@ function App() {
 
   const handleSelectDocument = async (doc, existingSessions = chatSessions) => {
     setActiveDocument(doc);
-    setTargetPage(null);
+    setCitationTarget(null);
     localStorage.setItem('activeDocumentId', doc.id);
 
     // Find existing session for this document
@@ -126,7 +127,7 @@ function App() {
 
   const handleSelectSession = (session, existingDocs = documents) => {
     setActiveSession(session);
-    setTargetPage(null);
+    setCitationTarget(null);
     localStorage.setItem('activeSessionId', session.id);
 
     // Instant 0ms display from local cache
@@ -150,9 +151,20 @@ function App() {
     loadSessionMessages(session.id);
   };
 
-  const handleCitationClick = ({ page, sourceId, chunkId }) => {
-    if (page) {
-      setTargetPage(page);
+  const handleCitationClick = ({ page, documentId, snippet }) => {
+    if (documentId && (!activeDocument || String(activeDocument.id) !== String(documentId))) {
+      const targetDoc = documents.find((d) => String(d.id) === String(documentId));
+      if (targetDoc) {
+        setActiveDocument(targetDoc);
+        localStorage.setItem('activeDocumentId', targetDoc.id);
+      }
+    }
+    if (page || snippet) {
+      setCitationTarget({
+        page: page || null,
+        snippet: snippet || null,
+        ts: Date.now()
+      });
       // On mobile viewports, automatically jump to document pane
       setMobileTab('doc');
     }
@@ -232,6 +244,19 @@ function App() {
       setDocuments((prev) => prev.map((d) => (d.id === docId ? updatedDoc : d)));
     } catch (err) {
       console.error('Failed to reanalyze document:', err);
+      throw err;
+    }
+  };
+
+  const handleReindexDocument = async (docId) => {
+    try {
+      const updatedDoc = await reindexDocument(docId);
+      if (activeDocument && activeDocument.id === docId) {
+        setActiveDocument(updatedDoc);
+      }
+      setDocuments((prev) => prev.map((d) => (d.id === docId ? updatedDoc : d)));
+    } catch (err) {
+      console.error('Failed to reindex document:', err);
     }
   };
 
@@ -328,6 +353,7 @@ function App() {
           setIsMobileMenuOpen(false);
         }}
         onDeleteDocument={handleDeleteDocument}
+        onReindexDocument={handleReindexDocument}
         onDeleteSession={handleDeleteSession}
         aiConfig={aiConfig}
         onOpenConfigModal={() => {
@@ -395,8 +421,8 @@ function App() {
         <div className={`flex-1 flex flex-col min-h-0 overflow-hidden ${mobileTab === 'doc' ? 'flex' : 'hidden lg:flex'}`}>
           <DocumentViewer
             document={activeDocument}
-            targetPage={targetPage}
-            onClearTargetPage={() => setTargetPage(null)}
+            citationTarget={citationTarget}
+            onClearTargetPage={() => setCitationTarget(null)}
             onPromptChipClick={handlePromptChipClick}
             onReanalyzeDocument={handleReanalyzeDocument}
           />

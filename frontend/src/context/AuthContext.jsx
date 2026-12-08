@@ -1,12 +1,11 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   googleLogin as apiGoogleLogin,
   emailLogin as apiEmailLogin,
   registerUser as apiRegisterUser,
   fetchCurrentUser
 } from '../services/api';
-
-const AuthContext = createContext();
+import { AuthContext } from './authContextObject';
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(() => {
@@ -116,5 +115,3 @@ export const AuthProvider = ({ children }) => {
     </AuthContext.Provider>
   );
 };
-
-export const useAuth = () => useContext(AuthContext);

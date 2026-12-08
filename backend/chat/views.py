@@ -1,3 +1,4 @@
+import json
 import logging
 from rest_framework import viewsets, status, permissions
 from rest_framework.response import Response
@@ -55,13 +56,13 @@ class ChatSessionViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'], url_path='send-message')
     def send_message(self, request, pk=None):
+        session = self.get_object()
+        serializer = ChatMessageCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user_content = serializer.validated_data['content']
+
         try:
-            session = self.get_object()
-            serializer = ChatMessageCreateSerializer(data=request.data)
-            serializer.is_valid(raise_exception=True)
-
-            user_content = serializer.validated_data['content']
-
             orchestrator = ChatOrchestratorService()
             user_msg, assistant_msg = orchestrator.handle_user_message(session, user_content)
 
@@ -78,6 +79,9 @@ class ChatSessionViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'], url_path='stream-message')
     def stream_message(self, request, pk=None):
+        """
+        Streams assistant tokens as Server-Sent Events (SSE) followed by citation metadata.
+        """
         session = self.get_object()
         serializer = ChatMessageCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -85,9 +89,22 @@ class ChatSessionViewSet(viewsets.ModelViewSet):
         user_content = serializer.validated_data['content']
         orchestrator = ChatOrchestratorService()
 
+        def sse_event_stream():
+            try:
+                for token in orchestrator.stream_user_message(session, user_content):
+                    yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
+                latest_msg = session.messages.filter(sender='assistant').order_by('-timestamp').first()
+                citations = latest_msg.citations if latest_msg else []
+                yield f"event: citations\ndata: {json.dumps({'citations': citations})}\n\n"
+            except Exception as exc:
+                logger.error(f"Error in stream_message for session {pk}: {exc}", exc_info=True)
+                yield f"event: error\ndata: {json.dumps({'error': str(exc)})}\n\n"
+            yield "data: [DONE]\n\n"
+
         response = StreamingHttpResponse(
-            orchestrator.stream_user_message(session, user_content),
+            sse_event_stream(),
             content_type='text/event-stream'
         )
         response['Cache-Control'] = 'no-cache'
+        response['X-Accel-Buffering'] = 'no'
         return response

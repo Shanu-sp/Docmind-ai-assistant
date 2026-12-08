@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { FileText, Plus, MessageSquare, Trash2, FileCode, FileSpreadsheet, LogOut, X } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
+import { FileText, Plus, MessageSquare, Trash2, FileCode, FileSpreadsheet, LogOut, X, RefreshCw } from 'lucide-react';
+import { useAuth } from '../context/useAuth';
 import LogoutConfirmModal from './LogoutConfirmModal';
 
 export default function Sidebar({
@@ -14,6 +14,7 @@ export default function Sidebar({
   activeSession = null,
   onSelectSession,
   onDeleteDocument,
+  onReindexDocument,
   onDeleteSession,
   aiConfig = null,
   onOpenConfigModal
@@ -107,20 +108,52 @@ export default function Sidebar({
                     <div className="flex items-center gap-2.5 min-w-0 pr-2">
                       {getFileIcon(doc.file_type)}
                       <span className="truncate">{doc.title}</span>
+                      {doc.indexing_status === 'failed' && (
+                        <span
+                          className="w-1.5 h-1.5 rounded-full bg-rose-400 flex-shrink-0"
+                          title="Vector indexing failed"
+                        />
+                      )}
+                      {doc.indexing_status === 'indexing' && (
+                        <span
+                          className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse flex-shrink-0"
+                          title="Indexing vectors..."
+                        />
+                      )}
+                      {doc.indexing_status === 'ready' && (
+                        <span
+                          className="w-1.5 h-1.5 rounded-full bg-emerald-400/80 flex-shrink-0"
+                          title="RAG vectors ready"
+                        />
+                      )}
                     </div>
 
-                    {onDeleteDocument && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteDocument(doc.id);
-                        }}
-                        className="opacity-0 group-hover:opacity-100 p-1 hover:text-rose-400 text-zinc-400 transition-opacity rounded-md hover:bg-zinc-700/50"
-                        title="Delete Document"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                    <div className="flex items-center gap-0.5 flex-shrink-0">
+                      {onReindexDocument && doc.indexing_status && doc.indexing_status !== 'ready' && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onReindexDocument(doc.id);
+                          }}
+                          className="p-1 text-amber-400 hover:text-amber-300 transition-colors rounded-md hover:bg-zinc-700/50"
+                          title="Retry Vector Indexing"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                        </button>
+                      )}
+                      {onDeleteDocument && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteDocument(doc.id);
+                          }}
+                          className="opacity-0 group-hover:opacity-100 p-1 hover:text-rose-400 text-zinc-400 transition-opacity rounded-md hover:bg-zinc-700/50"
+                          title="Delete Document"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })}

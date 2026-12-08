@@ -1,9 +1,20 @@
-import React, { useState, useEffect } from 'react';
-import { FileText, Sparkles, HelpCircle, Eye, AlignLeft, HardDrive, RotateCw, Loader2, Send } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { FileText, Sparkles, HelpCircle, Eye, AlignLeft, HardDrive, RotateCw, Loader2, Send, AlertCircle } from 'lucide-react';
+
+const getMediaUrl = (filePath) => {
+  if (!filePath) return '';
+  if (filePath.startsWith('http://') || filePath.startsWith('https://')) {
+    return filePath;
+  }
+  const baseApi = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api';
+  const baseUrl = baseApi.replace(/\/api\/?$/, '');
+  const cleanPath = filePath.startsWith('/') ? filePath : `/${filePath}`;
+  return `${baseUrl}${cleanPath}`;
+};
 
 export default function DocumentViewer({
   document: doc,
-  targetPage = null,
+  citationTarget = null,
   onClearTargetPage,
   onPromptChipClick,
   onReanalyzeDocument
@@ -12,17 +23,58 @@ export default function DocumentViewer({
   const [focusInput, setFocusInput] = useState('');
   const [showFocusInput, setShowFocusInput] = useState(false);
   const [reanalyzing, setReanalyzing] = useState(false);
+  const [reanalyzeError, setReanalyzeError] = useState('');
+  const [pdfUnavailable, setPdfUnavailable] = useState(false);
+  const highlightRef = useRef(null);
 
-  // Sync tab and viewer position when user clicks a citation page pill
+  const targetPage = citationTarget?.page || null;
+  const targetSnippet = citationTarget?.snippet || null;
+
+  // Sync tab and viewer position whenever a citation pill is clicked (including re-clicks on the same page)
   useEffect(() => {
-    if (targetPage) {
-      if (doc?.file_type === 'pdf') {
+    if (citationTarget) {
+      if (doc?.file_type === 'pdf' && !pdfUnavailable) {
         setActiveTab('preview');
       } else {
         setActiveTab('text');
       }
     }
-  }, [targetPage, doc?.file_type]);
+  }, [citationTarget, doc?.file_type, pdfUnavailable]);
+
+  const docId = doc?.id;
+  const docFile = doc?.file;
+  const docFileType = doc?.file_type;
+
+  // Verify physical PDF availability (handles ephemeral storage loss gracefully)
+  useEffect(() => {
+    let cancelled = false;
+    setPdfUnavailable(false);
+    if (!docId || docFileType !== 'pdf' || !docFile) return;
+
+    const url = getMediaUrl(docFile);
+    fetch(url, { method: 'HEAD' })
+      .then((res) => {
+        if (!cancelled && !res.ok) {
+          setPdfUnavailable(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPdfUnavailable(true);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [docId, docFile, docFileType]);
+
+  // Smoothly scroll to highlighted citation snippet inside Extracted Text view
+  useEffect(() => {
+    if (activeTab === 'text' && targetSnippet && highlightRef.current) {
+      highlightRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [activeTab, targetSnippet, citationTarget?.ts]);
 
   if (!doc) {
     return (
@@ -46,30 +98,58 @@ export default function DocumentViewer({
     return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
   };
 
-  const getMediaUrl = (filePath) => {
-    if (!filePath) return '';
-    if (filePath.startsWith('http://') || filePath.startsWith('https://')) {
-      return filePath;
-    }
-    const baseApi = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api';
-    const baseUrl = baseApi.replace(/\/api\/?$/, '');
-    const cleanPath = filePath.startsWith('/') ? filePath : `/${filePath}`;
-    return `${baseUrl}${cleanPath}`;
-  };
-
   const handleReanalyzeSubmit = async (e) => {
     e?.preventDefault();
     if (reanalyzing || !onReanalyzeDocument) return;
     setReanalyzing(true);
+    setReanalyzeError('');
     try {
       await onReanalyzeDocument(doc.id, focusInput.trim() || null);
       setShowFocusInput(false);
       setFocusInput('');
     } catch (err) {
       console.error(err);
+      setReanalyzeError(
+        err.response?.data?.error || 'Failed to regenerate AI summary. Please try again in a moment.'
+      );
     } finally {
       setReanalyzing(false);
     }
+  };
+
+  // Renders extracted text with highlighted citation match when a snippet is targeted
+  const renderHighlightedText = (fullText, snippet) => {
+    if (!fullText) return 'No text extracted.';
+    if (!snippet) return fullText;
+
+    const cleanSearch = snippet.replace(/\.\.\.$/, '').trim().slice(0, 60);
+    if (cleanSearch.length < 10) return fullText;
+
+    const lowerFull = fullText.toLowerCase();
+    let idx = lowerFull.indexOf(cleanSearch.toLowerCase());
+    let matchLen = cleanSearch.length;
+
+    if (idx === -1) {
+      const shorter = cleanSearch.slice(0, 32);
+      idx = lowerFull.indexOf(shorter.toLowerCase());
+      matchLen = shorter.length;
+    }
+
+    if (idx === -1) return fullText;
+
+    const matchEnd = Math.min(fullText.length, idx + Math.max(matchLen, Math.min(snippet.length, 160)));
+    return (
+      <>
+        {fullText.slice(0, idx)}
+        <mark
+          ref={highlightRef}
+          className="bg-emerald-500/25 text-emerald-200 px-1 py-0.5 rounded border border-emerald-500/40"
+        >
+          {fullText.slice(idx, matchEnd)}
+        </mark>
+        {fullText.slice(matchEnd)}
+      </>
+    );
   };
 
   return (
@@ -178,6 +258,13 @@ export default function DocumentViewer({
                 </form>
               )}
 
+              {reanalyzeError && (
+                <div className="mb-4 p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl flex items-center gap-2 text-rose-300 text-xs">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  <span>{reanalyzeError}</span>
+                </div>
+              )}
+
               {reanalyzing ? (
                 <div className="py-8 flex flex-col items-center justify-center space-y-2 text-zinc-400">
                   <Loader2 className="w-6 h-6 animate-spin text-indigo-400" />
@@ -226,12 +313,14 @@ export default function DocumentViewer({
 
         {activeTab === 'text' && (
           <div className="p-5 bg-zinc-900/60 border border-zinc-800 rounded-2xl max-w-3xl">
-            {targetPage && (
+            {(targetPage || targetSnippet) && (
               <div className="bg-emerald-950/80 border border-emerald-800/80 rounded-xl px-4 py-2.5 mb-4 flex items-center justify-between text-xs text-emerald-300 shadow-sm">
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                   <span>
-                    Viewing virtual <strong>Page {targetPage}</strong> referenced by AI citation
+                    {targetPage
+                      ? <>Viewing <strong>Page {targetPage}</strong> excerpt referenced by AI citation</>
+                      : 'Highlighting referenced excerpt from AI citation'}
                   </span>
                 </div>
                 {onClearTargetPage && (
@@ -246,38 +335,52 @@ export default function DocumentViewer({
             )}
             <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-3">Extracted Plain Text</h3>
             <pre className="text-xs text-zinc-300 leading-relaxed whitespace-pre-wrap font-mono bg-zinc-950/60 p-4 rounded-xl border border-zinc-800 max-h-[600px] overflow-y-auto">
-              {doc.extracted_text || 'No text extracted.'}
+              {renderHighlightedText(doc.extracted_text, targetSnippet)}
             </pre>
           </div>
         )}
 
         {activeTab === 'preview' && doc.file_type === 'pdf' && (
-          <div className="w-full h-[650px] bg-zinc-900 rounded-2xl overflow-hidden border border-zinc-800 flex flex-col">
-            {targetPage && (
-              <div className="bg-emerald-950/80 border-b border-emerald-800/80 px-4 py-2.5 flex items-center justify-between text-xs text-emerald-300 flex-shrink-0 shadow-sm">
-                <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span>
-                    Navigated to <strong>Page {targetPage}</strong> referenced in AI response
-                  </span>
-                </div>
-                {onClearTargetPage && (
-                  <button
-                    onClick={onClearTargetPage}
-                    className="text-[11px] text-emerald-400 hover:text-emerald-200 underline cursor-pointer"
-                  >
-                    Dismiss
-                  </button>
-                )}
+          pdfUnavailable ? (
+            <div className="p-5 bg-zinc-900/60 border border-zinc-800 rounded-2xl max-w-3xl space-y-4">
+              <div className="bg-amber-950/60 border border-amber-800/60 rounded-xl px-4 py-3 flex items-center gap-2.5 text-xs text-amber-300">
+                <AlertCircle className="w-4 h-4 flex-shrink-0 text-amber-400" />
+                <span>
+                  Original PDF preview file is unavailable after server restart; displaying preserved extracted text below.
+                </span>
               </div>
-            )}
-            <iframe
-              key={`${getMediaUrl(doc.file)}-page-${targetPage || 'root'}`}
-              src={targetPage ? `${getMediaUrl(doc.file)}#page=${targetPage}` : getMediaUrl(doc.file)}
-              title="PDF Preview"
-              className="w-full flex-1 border-none"
-            />
-          </div>
+              <pre className="text-xs text-zinc-300 leading-relaxed whitespace-pre-wrap font-mono bg-zinc-950/60 p-4 rounded-xl border border-zinc-800 max-h-[560px] overflow-y-auto">
+                {renderHighlightedText(doc.extracted_text, targetSnippet)}
+              </pre>
+            </div>
+          ) : (
+            <div className="w-full h-[650px] bg-zinc-900 rounded-2xl overflow-hidden border border-zinc-800 flex flex-col">
+              {targetPage && (
+                <div className="bg-emerald-950/80 border-b border-emerald-800/80 px-4 py-2.5 flex items-center justify-between text-xs text-emerald-300 flex-shrink-0 shadow-sm">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    <span>
+                      Navigated to <strong>Page {targetPage}</strong> referenced in AI response
+                    </span>
+                  </div>
+                  {onClearTargetPage && (
+                    <button
+                      onClick={onClearTargetPage}
+                      className="text-[11px] text-emerald-400 hover:text-emerald-200 underline cursor-pointer"
+                    >
+                      Dismiss
+                    </button>
+                  )}
+                </div>
+              )}
+              <iframe
+                key={`${getMediaUrl(doc.file)}-page-${targetPage || 'root'}`}
+                src={targetPage ? `${getMediaUrl(doc.file)}#page=${targetPage}` : getMediaUrl(doc.file)}
+                title="PDF Preview"
+                className="w-full flex-1 border-none"
+              />
+            </div>
+          )
         )}
       </div>
     </div>

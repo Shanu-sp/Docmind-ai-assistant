@@ -233,5 +233,46 @@ class HybridRetrieverTests(TestCase):
         neural_condensed = retriever.condense_query("What is his email?", history=history, llm_service=mock_llm)
         self.assertEqual(neural_condensed, "What is Alex Smith's email address?")
 
+        # Case 4: Standalone multi-word query skips extra LLM condensation round-trip
+        mock_llm.reset_mock()
+        standalone = retriever.condense_query(
+            "List all backend engineering technologies mentioned in the document",
+            history=history,
+            llm_service=mock_llm,
+        )
+        self.assertEqual(standalone, "List all backend engineering technologies mentioned in the document")
+        mock_llm.answer_question.assert_not_called()
+
+    def test_hybrid_retriever_lexical_rescue_with_threshold(self):
+        from ai.services import HybridRetriever
+        from documents.models import Document, DocumentChunk
+        from unittest.mock import MagicMock
+
+        lex_doc = Document.objects.create(user=self.user_a, title="Invoice Doc")
+        # Orthogonal chunk vector (sim=0.0 vs vec_a), but contains exact identifier
+        DocumentChunk.objects.create(
+            document=lex_doc,
+            user=self.user_a,
+            chunk_index=0,
+            page_number=2,
+            content="Invoice identifier INV-9942 processed cleanly.",
+            embedding=self.vec_b,
+        )
+
+        mock_embedder = MagicMock()
+        mock_embedder.generate_embedding.return_value = self.vec_a
+        retriever = HybridRetriever(embedder=mock_embedder)
+
+        results = retriever.retrieve(
+            query="INV-9942 invoice",
+            user_id=self.user_a.id,
+            document_id=lex_doc.id,
+            top_k=5,
+            similarity_threshold=0.95,
+        )
+        self.assertEqual(len(results), 1)
+        self.assertIn("INV-9942", results[0]["content"])
+        self.assertGreater(results[0]["lexical_score"], 0.0)
+
 
 
